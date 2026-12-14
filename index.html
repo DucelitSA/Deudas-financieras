@@ -1390,6 +1390,17 @@ function compararEscenarios(){
 /* ══════════════════════════════════════
    PDF COMPARATIVA
 ══════════════════════════════════════ */
+function cuotaUSDProy(s, idx, ipcAnual, devalAnual, tc0){
+  if(s._parts){ var t=0; s._parts.forEach(function(p){ t += cuotaUSDProy(p, idx, ipcAnual, devalAnual, tc0); }); return t; }
+  var rows = s._rows || calcAmortTramos(s.monto, s.tramos);
+  var r = rows[idx]; if(!r) return 0;
+  var ipcMens = Math.pow(1+ipcAnual/100,1/12)-1, devMens = Math.pow(1+devalAnual/100,1/12)-1;
+  var mes = idx+1, tcMes = tc0*Math.pow(1+devMens,mes);
+  if(s.moneda==='UYU') return r.cuota/tcMes;
+  if(s.moneda==='USD') return r.cuota;
+  return r.cuota*(state.cotiz.ui||6.69)*Math.pow(1+ipcMens,mes)/tcMes;
+}
+
 function descargarComparativaPDF(){
   if(!window._compPDF) return;
   var list = window._compPDF.list;
@@ -1419,6 +1430,11 @@ function descargarComparativaPDF(){
     d.pct = (d.c1.cuota/d.s.monto)*100;
   });
   var mesCom = mCom+1;
+  D.forEach(function(d){
+    d.cProy = cuotaUSDProy(d.s, Math.min(mCom, d.r.length-1), sup.ipc.base, sup.deval.base, tc0);
+    var mx=0; d.r.forEach(function(x,k){ if(!x.gracia){ var v=cuotaUSDProy(d.s,k,sup.ipc.base,sup.deval.base,tc0); if(v>mx) mx=v; } });
+    d.cMaxProy = mx;
+  });
   function argmin(f){ var b=0; D.forEach(function(d,i){ if(f(d) < f(D[b])) b=i; }); return b; }
   var win    = argmin(function(d){return d.real;});
   var winNom = argmin(function(d){return toUYU(d.inte,d.s.moneda);});
@@ -1555,12 +1571,12 @@ function descargarComparativaPDF(){
     +fila('Cuota mes '+mesCom+' en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
     +fila('% del capital / mes', D.map(function(d){return d.pct.toFixed(2)+'%';}), winLiq)
     +fila('Cuota máxima en $', D.map(function(d){return fmt(toUYU(d.cuotaMax,d.s.moneda),'UYU');}), -1)
-    +seccion('RESUMEN EN USD (TC $'+tcTxt+')')
+    +seccion('RESUMEN EN USD PROYECTADO (IPC '+sup.ipc.base+'% / Dep. '+sup.deval.base+'% · TC hoy $'+tcTxt+')')
     +fila('Monto en USD', D.map(function(d){return usd(toUYU(d.s.monto,d.s.moneda)/state.cotiz.usd);}), -1)
-    +fila('Total a pagar en USD', D.map(function(d){return usd(toUYU(d.tot,d.s.moneda)/state.cotiz.usd);}), winNom)
-    +fila('Intereses en USD', D.map(function(d){return usd(toUYU(d.inte,d.s.moneda)/state.cotiz.usd);}), winNom)
-    +fila('Cuota mes '+mesCom+' en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
-    +fila('Cuota máxima en USD', D.map(function(d){return usd(toUYU(d.cuotaMax,d.s.moneda)/state.cotiz.usd);}), -1)
+    +fila('Total a pagar en USD (proyectado)', D.map(function(d){return usd(toUYU(d.s.monto,d.s.moneda)/state.cotiz.usd + d.real);}), win)
+    +fila('Intereses reales en USD (proyectado)', D.map(function(d){return usd(d.real);}), win)
+    +fila('Cuota mes '+mesCom+' en USD (proyectada)', D.map(function(d){return usd(d.cProy);}), argmin(function(d){return d.cProy;}))
+    +fila('Cuota máxima en USD (proyectada)', D.map(function(d){return usd(d.cMaxProy);}), argmin(function(d){return d.cMaxProy;}))
     +'</tbody></table>'
     +'<h2>Diferencia neta</h2>'
     +'<div style="background:#f0fbf4;border:1px solid #c2d9c9;border-radius:6px;padding:12px;font-size:12px;line-height:1.7">'

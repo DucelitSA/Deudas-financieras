@@ -98,6 +98,7 @@ html,body{height:100%;background:var(--bg);font-family:-apple-system,BlinkMacSys
 /* METRICS */
 .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:12px}
 .metric{background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:10px 9px}
+.metric-sub{font-size:10px;color:var(--muted);margin-top:3px;font-family:var(--mono)}
 .metric-lbl{font-size:10px;color:var(--muted);margin-bottom:3px;font-weight:500}
 .metric-val{font-size:15px;font-weight:700;font-family:var(--mono);color:var(--text)}
 .metric-val.blue{color:var(--green-dark)}.metric-val.red{color:var(--red)}.metric-val.green{color:var(--green)}
@@ -272,9 +273,17 @@ tr:last-child td{border-bottom:none}
                 <div class="ropt" onclick="selMon(this,'UI')">UI</div>
               </div>
             </div>
+            <div class="field" id="fld-ent">
+              <label>Importe requerido ingresado en</label>
+              <div class="radio-grp" id="rg-ent">
+                <div class="ropt sel" id="ent-mon" onclick="selEnt(this,'mon')">Moneda del préstamo</div>
+                <div class="ropt" onclick="selEnt(this,'USD')">USD (se convierte)</div>
+              </div>
+            </div>
             <div class="field">
               <label id="lbl-monto">Monto inicial ($ UYU)</label>
-              <input type="text" id="f-monto" value="500.000" inputmode="numeric" autocomplete="off" style="font-variant-numeric:tabular-nums">
+              <input type="text" id="f-monto" value="500.000" inputmode="numeric" autocomplete="off" style="font-variant-numeric:tabular-nums" oninput="actualizarHint()">
+              <div id="monto-hint" style="font-size:11px;color:var(--muted);margin-top:5px;font-family:var(--mono)"></div>
             </div>
 
             <div class="card-hdr" style="margin-top:14px">
@@ -297,11 +306,11 @@ tr:last-child td{border-bottom:none}
               <button class="btn-sm" onclick="guardarSim(event)"><i class="ti ti-cloud-upload"></i> Guardar en Firestore</button>
             </div>
             <div class="metrics">
-              <div class="metric"><div class="metric-lbl">Cuota inicial</div><div class="metric-val blue" id="m-cuota">—</div></div>
-              <div class="metric"><div class="metric-lbl">Total a pagar</div><div class="metric-val" id="m-total">—</div></div>
-              <div class="metric"><div class="metric-lbl">Total intereses</div><div class="metric-val red" id="m-int">—</div></div>
+              <div class="metric"><div class="metric-lbl">Cuota inicial</div><div class="metric-val blue" id="m-cuota">—</div><div class="metric-sub" id="m-cuota-usd"></div></div>
+              <div class="metric"><div class="metric-lbl">Total a pagar</div><div class="metric-val" id="m-total">—</div><div class="metric-sub" id="m-total-usd"></div></div>
+              <div class="metric"><div class="metric-lbl">Total intereses</div><div class="metric-val red" id="m-int">—</div><div class="metric-sub" id="m-int-usd"></div></div>
               <div class="metric"><div class="metric-lbl">TIR anual</div><div class="metric-val" id="m-tir">—</div></div>
-              <div class="metric"><div class="metric-lbl">Última cuota</div><div class="metric-val" id="m-ult">—</div></div>
+              <div class="metric"><div class="metric-lbl">Última cuota</div><div class="metric-val" id="m-ult">—</div><div class="metric-sub" id="m-ult-usd"></div></div>
               <div class="metric"><div class="metric-lbl">Equiv. USD</div><div class="metric-val green" id="m-usd">—</div></div>
             </div>
             <div class="legend">
@@ -471,7 +480,7 @@ document.addEventListener('keydown', function(e){
 /* ══════════════════════════════════════
    ESTADO
 ══════════════════════════════════════ */
-var state = { mon:'UYU', cotiz:{usd:43.5,ui:6.28,eur:47} };
+var state = { mon:'UYU', ent:'mon', cotiz:{usd:43.5,ui:6.28,eur:47} };
 var tramos = [
   { meses:12, tasa:12.5, gracia:true,  sistema:'frances' },
   { meses:24, tasa:12.5, gracia:false, sistema:'frances' },
@@ -518,7 +527,42 @@ function showTab(t){
 function selMon(el,v){
   document.querySelectorAll('#rg-mon .ropt').forEach(function(x){x.classList.remove('sel');});
   el.classList.add('sel'); state.mon=v;
-  document.getElementById('lbl-monto').textContent='Monto inicial ('+mlbl(v)+')';
+  actualizarEntrada();
+}
+function selEnt(el,v){
+  document.querySelectorAll('#rg-ent .ropt').forEach(function(x){x.classList.remove('sel');});
+  el.classList.add('sel'); state.ent=v;
+  actualizarEntrada();
+}
+/* Moneda en la que se ingresa el importe: la del préstamo, o USD (se convierte con la cotización BCU) */
+function actualizarEntrada(){
+  var usdMode = state.mon!=='USD' && state.ent==='USD';
+  document.getElementById('fld-ent').style.display = state.mon==='USD' ? 'none' : '';
+  document.getElementById('lbl-monto').textContent = usdMode
+    ? 'Importe requerido (USD) — el préstamo se toma en '+mlbl(state.mon)
+    : 'Monto inicial ('+mlbl(state.mon)+')';
+  actualizarHint();
+}
+function leerImporte(){
+  return parseFloat((document.getElementById('f-monto').value||'').replace(/\./g,'').replace(',','.'))||0;
+}
+/* Devuelve {P: monto en moneda del préstamo, usd: importe en USD, convertido: bool} */
+function montoDelPrestamo(){
+  var v = leerImporte(), c = state.cotiz;
+  if(state.mon==='USD')  return {P:v, usd:v, convertido:false};
+  if(state.ent==='USD')  return {P: state.mon==='UI' ? v*c.usd/c.ui : v*c.usd, usd:v, convertido:true};
+  return {P:v, usd: state.mon==='UI' ? v*c.ui/c.usd : v/c.usd, convertido:false};
+}
+function toUSD(v){
+  var c=state.cotiz;
+  return state.mon==='USD' ? v : state.mon==='UI' ? v*c.ui/c.usd : v/c.usd;
+}
+function actualizarHint(){
+  var el=document.getElementById('monto-hint'); if(!el) return;
+  var m=montoDelPrestamo(), c=state.cotiz;
+  if(m.convertido && m.P){
+    el.textContent='≈ '+fmt(m.P,state.mon)+'  ·  TC U$S '+c.usd.toFixed(3)+'  ·  UI $'+c.ui.toFixed(4)+' (BCU)';
+  } else el.textContent='';
 }
 function mlbl(m){return m==='UYU'?'$ UYU':m==='USD'?'USD':'UI';}
 
@@ -668,13 +712,14 @@ function calcTIR(P, fl){
 /* ══════════════════════════════════════
    TABLA HTML
 ══════════════════════════════════════ */
-function buildTableHTML(rows, mon){
-  var h='<table><thead><tr><th>#</th><th>Cuota</th><th>Capital</th><th>Interés</th><th>Saldo</th><th style="width:76px">Dist.</th></tr></thead><tbody>';
+function buildTableHTML(rows, mon, usdFn){
+  var h='<table><thead><tr><th>#</th><th>Cuota</th>'+(usdFn?'<th>Cuota U$S</th>':'')+'<th>Capital</th><th>Interés</th><th>Saldo</th><th style="width:76px">Dist.</th></tr></thead><tbody>';
   rows.forEach(function(r){
     var pct = r.cuota>0 ? r.cap/r.cuota : 0;
     h += '<tr'+(r.gracia?' class="row-gracia"':(r.bullet?' class="row-bullet"':''))+'>'
       +'<td>'+r.n+(r.gracia?' <span class="tag-gracia">G</span>':(r.bullet?' <span class="tag-bullet">B</span>':''))+'</td>'
       +'<td>'+(r.gracia?'<em style="font-style:normal;color:var(--amber)">capitaliza</em>':fmt(r.cuota,mon))+'</td>'
+      +(usdFn?'<td style="color:var(--muted)">'+(r.gracia?'—':fmt(usdFn(r.cuota),'USD'))+'</td>':'')
       +'<td>'+fmt(r.cap,mon)+'</td>'
       +'<td>'+fmt(r.int,mon)+'</td>'
       +'<td>'+fmt(r.saldo,mon)+'</td>'
@@ -688,8 +733,9 @@ function buildTableHTML(rows, mon){
    CALCULAR
 ══════════════════════════════════════ */
 function calcular(){
-  var P = parseFloat((document.getElementById('f-monto').value||'').replace(/\./g,'').replace(',','.'))||0;
+  var mp = montoDelPrestamo(); var P = mp.P;
   var nombre = document.getElementById('f-nombre').value.trim() || 'Escenario sin nombre';
+  if(mp.convertido && (!state.cotiz.usd || !state.cotiz.ui)){ alert('No hay cotización BCU cargada: importá el Excel BCU para convertir el importe de USD.'); return; }
   if(!P || !tramos.length){ alert('Completá el monto y al menos un tramo.'); return; }
   for (var i=0;i<tramos.length;i++){
     if(!tramos[i].meses || tramos[i].meses<1){ alert('Revisá los meses del tramo '+(i+1)+'.'); return; }
@@ -700,7 +746,7 @@ function calcular(){
   var totI = rows.reduce(function(s,r){return s+r.int;},0);
   var flujosPagos = rows.filter(function(r){return !r.gracia;}).map(function(r){return r.cuota;});
   var tir = flujosPagos.length ? calcTIR(P, flujosPagos) : 0;
-  var usdEq = state.mon==='USD'?P: state.mon==='UI'?P*state.cotiz.ui/state.cotiz.usd: P/state.cotiz.usd;
+  var usdEq = mp.usd;
   var ultimaCuota = rows[rows.length-1];
 
   document.getElementById('m-cuota').textContent = fmt(rows.find(function(r){return !r.gracia;}) ? rows.find(function(r){return !r.gracia;}).cuota : 0, state.mon);
@@ -709,10 +755,15 @@ function calcular(){
   document.getElementById('m-tir').textContent   = tir.toFixed(2)+'% anual';
   document.getElementById('m-ult').textContent   = fmt(ultimaCuota.cuota, state.mon);
   document.getElementById('m-usd').textContent   = 'U$S '+Math.round(usdEq).toLocaleString('es-UY');
-  document.getElementById('tbl-wrap').innerHTML  = buildTableHTML(rows, state.mon);
+  var primera = rows.find(function(r){return !r.gracia;});
+  var sub = function(id,v){ document.getElementById(id).textContent = state.mon==='USD' ? '' : '≈ U$S '+Math.round(toUSD(v)).toLocaleString('es-UY'); };
+  sub('m-cuota-usd', primera?primera.cuota:0); sub('m-total-usd', totP); sub('m-int-usd', totI); sub('m-ult-usd', ultimaCuota.cuota);
+  actualizarHint();
+  document.getElementById('tbl-wrap').innerHTML  = buildTableHTML(rows, state.mon, state.mon==='USD'?null:toUSD);
 
   _ultimaSim = {
     nombre: nombre, monto: P, moneda: state.mon,
+    montoUsd: mp.usd, ingresoEnUSD: mp.convertido, tcUsado: state.cotiz.usd, uiUsado: state.cotiz.ui,
     tramos: JSON.parse(JSON.stringify(tramos)),
     cuotaInicial: rows.find(function(r){return !r.gracia;}) ? rows.find(function(r){return !r.gracia;}).cuota : 0,
     total: totP, intereses: totI, tir: tir,
@@ -788,15 +839,19 @@ function editarEscenario(id){
   // Cargar moneda
   state.mon = s.moneda || 'UYU';
   var monMap = {'UYU':'$ Pesos','USD':'USD','UI':'UI'};
-  document.querySelectorAll('.mon-btn').forEach(function(btn){
-    btn.classList.toggle('active', btn.textContent.trim() === (monMap[state.mon]||'$ Pesos'));
+  document.querySelectorAll('#rg-mon .ropt').forEach(function(btn){
+    btn.classList.toggle('sel', btn.textContent.trim() === (monMap[state.mon]||'$ Pesos'));
   });
-  var mlbl = function(m){ return m==='UYU'?'$ UYU':m==='USD'?'U$S':'UI'; };
-  document.getElementById('lbl-monto').textContent = 'Monto inicial ('+mlbl(state.mon)+')';
+  // Importe: si se había ingresado en USD, volver a mostrarlo en USD (se reconvierte con la cotización de hoy)
+  state.ent = (s.ingresoEnUSD && state.mon!=='USD') ? 'USD' : 'mon';
+  document.querySelectorAll('#rg-ent .ropt').forEach(function(btn,i){ btn.classList.toggle('sel', (i===1)===(state.ent==='USD')); });
+  actualizarEntrada();
 
   // Cargar monto con formato
-  var montoFmt = s.monto ? parseInt(s.monto).toLocaleString('es-UY') : '';
+  var base = (state.ent==='USD' && s.montoUsd) ? s.montoUsd : s.monto;
+  var montoFmt = base ? Math.round(base).toLocaleString('es-UY') : '';
   document.getElementById('f-monto').value = montoFmt;
+  actualizarHint();
 
   // Cargar tramos
   tramos = (s.tramos || []).map(function(t){ return Object.assign({}, t); });
@@ -1722,6 +1777,7 @@ async function cargarCotiz(){
       var usdV = d.usd_venta||0, usdC = d.usd_compra||0, ui = d.ui_venta||0, ui2 = d.ui_manana||0, eur = d.eur_venta||0;
       if(usdV){
         state.cotiz = {usd:usdV, ui:ui||6.28, eur:eur||47};
+        actualizarHint();
         document.getElementById('c-usd-c').textContent = usdC?'$'+usdC.toFixed(2):'—';
         document.getElementById('c-usd-v').textContent = '$'+usdV.toFixed(2);
         document.getElementById('c-ui').textContent  = ui?'$'+ui.toFixed(4):'—';

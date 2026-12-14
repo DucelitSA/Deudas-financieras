@@ -1583,7 +1583,7 @@ function descargarComparativaPDF(){
       +'<div>📊 <strong>Costo real (escenario base, IPC '+sup.ipc.base+'% / Dep. '+sup.deval.base+'%):</strong> '+D[win].s.nombre+' tiene el menor costo ('+usd(D[win].real)+' de intereses en USD).'
       +ordReal.slice(1).map(function(i){ return '<br>&nbsp;&nbsp;· '+D[i].s.nombre+': '+usd(D[i].real)+' ('+usd(D[i].real-D[win].real)+' más)'; }).join('')+'</div>'
       +'<div>💰 <strong>Liquidez:</strong> '+D[winLiq].s.nombre+' tiene la menor cuota en el mes ' + mesCom + ' ('+fmt(D[winLiq].cuotaUyu,'UYU')+', '+usd(D[winLiq].cuotaUyu/state.cotiz.usd)+').</div>'
-      +(win!==winLiq?'<div style="color:#b5720a;margin-top:4px">⚠ <strong>Trade-off:</strong> el escenario de menor costo total NO es el de menor cuota mensual.</div>':'')
+      +(win!==winLiq?'<div style="color:#b5720a;margin-top:4px">ℹ <strong>Matiz:</strong> la diferencia de cuota en el mes '+mesCom+' es de '+(Math.abs(D[winLiq].cProy-D[win].cProy)/D[win].cProy*100).toFixed(1)+'% ('+usd(Math.abs(D[winLiq].cProy-D[win].cProy))+' por mes, cuotas proyectadas) y puede revertirse más adelante: cuota máxima proyectada '+usd(D[winLiq].cMaxProy)+' contra '+usd(D[win].cMaxProy)+'.</div>':'')
     +'</div>'
     +'<div class="warn">⚠ Cuota en USD calculada al TC BCU del '+now+' ($'+tcTxt+'). Esta comparativa es una simulación financiera y no constituye oferta de crédito.</div>'
     +'<h2>Estructura de tramos</h2>'

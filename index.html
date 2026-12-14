@@ -329,7 +329,7 @@ tr:last-child td{border-bottom:none}
       <!-- ══ COMPARAR ══ -->
       <div class="panel" id="p-comp">
         <div class="card" style="margin-bottom:14px">
-          <div class="card-hdr"><span>Elegí dos escenarios a comparar</span>
+          <div class="card-hdr"><span>Elegí los escenarios a comparar (C es opcional)</span>
             <button class="btn-sm" onclick="cargarEscenariosParaComparar()"><i class="ti ti-refresh"></i> Actualizar lista</button>
           </div>
           <div class="scenario-select">
@@ -341,10 +341,19 @@ tr:last-child td{border-bottom:none}
               <label style="font-size:11px;color:var(--muted);font-weight:600">ESCENARIO B</label>
               <select id="sel-esc-b"><option value="">— Seleccionar —</option></select>
               <div style="font-size:11px;color:var(--muted);margin-top:2px">
-                <input type="checkbox" id="chk-combinar" onchange="toggleCombinar(this.checked)" style="margin-right:4px">
+                <input type="checkbox" id="chk-combinar" onchange="toggleCombinar(this.checked,'b')" style="margin-right:4px">
                 <label for="chk-combinar" style="cursor:pointer">Combinar con otro escenario (ej: préstamo + REIF)</label>
               </div>
               <select id="sel-esc-b2" style="display:none"><option value="">— Segundo escenario a combinar —</option></select>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px">
+              <label style="font-size:11px;color:var(--muted);font-weight:600">ESCENARIO C (opcional)</label>
+              <select id="sel-esc-c"><option value="">— Ninguno (opcional) —</option></select>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px">
+                <input type="checkbox" id="chk-combinar-c" onchange="toggleCombinar(this.checked,'c')" style="margin-right:4px">
+                <label for="chk-combinar-c" style="cursor:pointer">Combinar con otro escenario (ej: préstamo en pesos + REIF en UI)</label>
+              </div>
+              <select id="sel-esc-c2" style="display:none"><option value="">— Segundo escenario a combinar —</option></select>
             </div>
           </div>
           <button class="btn-calc" style="width:auto;padding:9px 28px" onclick="compararEscenarios()"><i class="ti ti-arrows-exchange"></i> Comparar</button>
@@ -1040,6 +1049,7 @@ window._supuestos = {
  * Resultado: intereses en USD nominales al TC del momento de cada pago.
  */
 function calcInteresesRealesUSD(s, ipcAnual, devalAnual, tc0){
+  if(s._parts){ var tp=0; s._parts.forEach(function(p){ tp += calcInteresesRealesUSD(p, ipcAnual, devalAnual, tc0); }); return tp; }
   var rows = s._rows || calcAmortTramos(s.monto, s.tramos);
   var ipcMens   = Math.pow(1 + ipcAnual/100,  1/12) - 1;
   var devalMens = Math.pow(1 + devalAnual/100, 1/12) - 1;
@@ -1100,46 +1110,61 @@ function calcBreakEven(sA, sB, ipcAnual, tc0){
   return (lo + hi) / 2;
 }
 
-function renderSensibilidad(sA, sB){
+function renderSensibilidad(list){
   var tc0 = state.cotiz.usd || 40;
   var sup = window._supuestos;
+  var N = list.length;
   var escenarios = [
-    { lbl: '🟢 Optimista', emoji: '🟢', ipc: sup.ipc.opt,  deval: sup.deval.opt  },
-    { lbl: '🟡 Base',      emoji: '🟡', ipc: sup.ipc.base, deval: sup.deval.base },
-    { lbl: '🔴 Pesimista', emoji: '🔴', ipc: sup.ipc.pes,  deval: sup.deval.pes  }
+    { lbl: '🟢 Optimista', ipc: sup.ipc.opt,  deval: sup.deval.opt  },
+    { lbl: '🟡 Base',      ipc: sup.ipc.base, deval: sup.deval.base },
+    { lbl: '🔴 Pesimista', ipc: sup.ipc.pes,  deval: sup.deval.pes  }
   ];
+  function usd(v){ return 'U$S '+Math.round(v).toLocaleString('es-UY'); }
+  function orden(tots){ return tots.map(function(v,i){return i;}).sort(function(a,b){return tots[a]-tots[b];}); }
 
-  // Calcular totales reales
   var resultados = escenarios.map(function(e){
-    return {
-      lbl: e.lbl,
-      ipc: e.ipc,
-      deval: e.deval,
-      totA: calcTotalRealUSD(sA, e.ipc, e.deval, tc0),
-      totB: calcTotalRealUSD(sB, e.ipc, e.deval, tc0)
-    };
+    return { lbl:e.lbl, ipc:e.ipc, deval:e.deval,
+      tots: list.map(function(s){ return calcTotalRealUSD(s, e.ipc, e.deval, tc0); }) };
   });
 
-  // Break-even con IPC base
-  var be = calcBreakEven(sA, sB, sup.ipc.base, tc0);
-  var monedas = [sA.moneda, sB.moneda];
-  var hayMixto = monedas[0] !== monedas[1];
+  // Break-even por cada par de escenarios con moneda distinta (IPC base)
+  var pares = [];
+  for(var i=0;i<N;i++) for(var j=i+1;j<N;j++){
+    if(list[i].moneda !== list[j].moneda) pares.push({i:i, j:j, be:calcBreakEven(list[i], list[j], sup.ipc.base, tc0)});
+  }
+  var beUnico = (N===2 && pares.length===1) ? pares[0].be : null;
 
-  // Tabla de sensibilidad detallada
   var devalSerie = [0, 2, 3, 4, 5, sup.deval.base, 7, 9, 12, 15, 20];
   var serieRows = devalSerie.map(function(d){
-    var tA = calcTotalRealUSD(sA, sup.ipc.base, d, tc0);
-    var tB = calcTotalRealUSD(sB, sup.ipc.base, d, tc0);
-    var winA = tA <= tB;
-    var zona = be !== null ? (Math.abs(d - be) < 0.6 ? '↔ BREAK-EVEN' : (winA ? '✓ '+sA.nombre : '⚠ '+sB.nombre)) : (winA ? '✓ '+sA.nombre : '✓ '+sB.nombre);
-    var color = zona.startsWith('↔') ? 'var(--amber)' : (winA ? 'var(--green-dark)' : 'var(--red)');
+    var tots = list.map(function(s){ return calcTotalRealUSD(s, sup.ipc.base, d, tc0); });
+    var o = orden(tots), best = o[0], dif = tots[o[1]] - tots[best];
+    var esBreak = beUnico !== null && Math.abs(d - beUnico) < 0.6;
+    var mal = beUnico !== null && best !== 0;
+    var zona = esBreak ? '↔ BREAK-EVEN' : ((mal?'⚠ ':'✓ ')+list[best].nombre);
+    var color = esBreak ? 'var(--amber)' : (mal ? 'var(--red)' : 'var(--green-dark)');
     return '<tr>'
-      +'<td style="text-align:left">'+d.toFixed(1)+'%'+(be !== null && Math.abs(d-be)<0.6?' ← break-even':'')+'</td>'
-      +'<td style="font-family:monospace">U$S '+Math.round(tA).toLocaleString('es-UY')+'</td>'
-      +'<td style="font-family:monospace">U$S '+Math.round(tB).toLocaleString('es-UY')+'</td>'
+      +'<td style="text-align:left">'+d.toFixed(1)+'%'+(esBreak?' ← break-even':'')+'</td>'
+      +tots.map(function(v){ return '<td style="font-family:monospace">'+usd(v)+'</td>'; }).join('')
       +'<td style="font-weight:700;color:'+color+'">'+zona+'</td>'
-      +'<td style="font-family:monospace">U$S '+Math.round(Math.abs(tA-tB)).toLocaleString('es-UY')+'</td>'
+      +'<td style="font-family:monospace">'+usd(dif)+'</td>'
       +'</tr>';
+  }).join('');
+
+  var beHtml = pares.map(function(p){
+    var A = list[p.i], B = list[p.j];
+    var tag = N>2 ? ' ('+A.nombre+' vs '+B.nombre+')' : '';
+    if(p.be !== null){
+      var aGana = calcInteresesRealesUSD(A,sup.ipc.base,0,tc0) < calcInteresesRealesUSD(B,sup.ipc.base,0,tc0);
+      return '<div style="background:#fdf8ec;border:1px solid #e8d5a0;border-radius:6px;padding:10px;margin-bottom:12px;font-size:12px">'
+        +'<strong>🎯 Break-even'+tag+':</strong> con IPC '+sup.ipc.base+'%, el peso tiene que depreciarse <strong>'+p.be.toFixed(1)+'%/año</strong> para que ambos préstamos cuesten lo mismo.<br>'
+        +'<span style="color:var(--green-dark)">Dep. &lt; '+p.be.toFixed(1)+'%/año → menor costo: '+(aGana?A.nombre:B.nombre)+'</span> &nbsp;|&nbsp; '
+        +'<span style="color:var(--red)">Dep. &gt; '+p.be.toFixed(1)+'%/año → menor costo: '+(aGana?B.nombre:A.nombre)+'</span><br>'
+        +'<span style="color:var(--muted);font-size:10px">Histórico Uruguay 2015–2026: promedio ~4.3%/año · picos 15–20% en 2015, 2019, 2020. El riesgo es la volatilidad, no el promedio.</span>'
+      +'</div>';
+    }
+    return '<div style="background:var(--green-pale);border:1px solid var(--border2);border-radius:6px;padding:10px;margin-bottom:12px;font-size:11px;color:var(--muted)">'
+      +'ℹ Break-even'+tag+' no aplica en este rango: con cualquier devaluación entre 0% y 30%/año, uno de los dos sale siempre más barato (no hay cruce). La diferencia de tasas es determinante.'
+    +'</div>';
   }).join('');
 
   var html = '<div class="diff-box" style="margin-top:14px">'
@@ -1147,66 +1172,37 @@ function renderSensibilidad(sA, sB){
       +'<span><i class="ti ti-chart-line"></i> Análisis real: costo en USD ajustado por inflación y devaluación</span>'
       +'<button class="btn-sm" onclick="editarSupuestosMacro()"><i class="ti ti-settings"></i> Editar supuestos</button>'
     +'</div>'
-
-    // Supuestos actuales
     +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0;font-size:11px">'
-      +['🟢 Optimista','🟡 Base','🔴 Pesimista'].map(function(lbl,i){
-        var e = escenarios[i];
+      +escenarios.map(function(e){
         return '<div style="background:var(--green-pale);border:1px solid var(--border2);border-radius:5px;padding:8px">'
-          +'<div style="font-weight:700;margin-bottom:3px">'+lbl+'</div>'
+          +'<div style="font-weight:700;margin-bottom:3px">'+e.lbl+'</div>'
           +'<div>IPC: '+e.ipc+'% &nbsp;|&nbsp; Dep: '+e.deval+'%</div>'
         +'</div>';
       }).join('')
     +'</div>'
-
-    // Nota metodológica
     +'<div style="background:var(--green-pale);border-left:3px solid var(--green);padding:8px 10px;font-size:11px;color:var(--text2);margin-bottom:10px;border-radius:0 4px 4px 0">'
-      +'<strong>¿Qué se compara aquí?</strong> Los <em>intereses en USD al TC de cada cuota</em> — lo que realmente pagás de más, convertido a dólares mes a mes al TC proyectado. Se descuenta el capital (que recibís y devolvés). Cuotas en pesos se "abaratan" en USD si el peso se deprecia; cuotas en UI suben con el IPC pero también se convierten al TC del mes.'
+      +'<strong>¿Qué se compara aquí?</strong> Los <em>intereses en USD al TC de cada cuota</em> — lo que realmente pagás de más, convertido a dólares mes a mes al TC proyectado. Se descuenta el capital (que recibís y devolvés). Cuotas en pesos fijas se "abaratan" en USD si el peso se deprecia; cuotas en UI suben con el IPC pero también se convierten al TC del mes.'
     +'</div>'
-
-    // Tabla resumen por escenario
-    +'<table style="width:100%;margin-bottom:12px"><thead><tr>'
-      +'<th style="text-align:left">Escenario</th>'
-      +'<th>IPC</th><th>Dep. FX</th>'
-      +'<th>'+sA.nombre+' (intereses reales)</th>'
-      +'<th>'+sB.nombre+' (intereses reales)</th>'
+    +'<div style="overflow-x:auto"><table style="width:100%;margin-bottom:12px"><thead><tr>'
+      +'<th style="text-align:left">Escenario</th><th>IPC</th><th>Dep. FX</th>'
+      +list.map(function(s){ return '<th>'+s.nombre+' (intereses reales)</th>'; }).join('')
       +'<th style="text-align:left">Menor costo</th>'
     +'</tr></thead><tbody>'
     +resultados.map(function(r){
-      var winA = r.totA <= r.totB;
-      var diff = Math.abs(r.totA - r.totB);
-      var ganador = winA ? sA.nombre : sB.nombre;
-      var bgA = winA ? 'background:var(--green-pale)' : '';
-      var bgB = !winA ? 'background:var(--green-pale)' : '';
+      var o = orden(r.tots), best = o[0], dif = r.tots[o[1]] - r.tots[best];
       return '<tr>'
         +'<td style="text-align:left;font-weight:600">'+r.lbl+'</td>'
         +'<td>'+r.ipc+'%</td><td>'+r.deval+'%</td>'
-        +'<td style="font-family:monospace;'+bgA+'">U$S '+Math.round(r.totA).toLocaleString('es-UY')+(winA?' ✓':'')+'</td>'
-        +'<td style="font-family:monospace;'+bgB+'">U$S '+Math.round(r.totB).toLocaleString('es-UY')+(!winA?' ✓':'')+'</td>'
-        +'<td style="font-weight:700;color:var(--green-dark)">'+ganador+'<br><span style="font-size:10px;font-weight:400;color:var(--muted)">ahorra U$S '+Math.round(diff).toLocaleString('es-UY')+'</span></td>'
+        +r.tots.map(function(v,k){ return '<td style="font-family:monospace;'+(k===best?'background:var(--green-pale)':'')+'">'+usd(v)+(k===best?' ✓':'')+'</td>'; }).join('')
+        +'<td style="font-weight:700;color:var(--green-dark)">'+list[best].nombre+'<br><span style="font-size:10px;font-weight:400;color:var(--muted)">ahorra '+usd(dif)+(N>2?' vs. el siguiente':'')+'</span></td>'
         +'</tr>';
     }).join('')
-    +'</tbody></table>'
-
-    // Break-even
-    +(hayMixto && be !== null ?
-      '<div style="background:#fdf8ec;border:1px solid #e8d5a0;border-radius:6px;padding:10px;margin-bottom:12px;font-size:12px">'
-        +'<strong>🎯 Break-even:</strong> con IPC '+sup.ipc.base+'%, el peso tiene que depreciarse <strong>'+be.toFixed(1)+'%/año</strong> para que ambos préstamos cuesten lo mismo.<br>'
-        +'<span style="color:var(--green-dark)">Dep. &lt; '+be.toFixed(1)+'%/año → menor costo: '+(calcInteresesRealesUSD(sA,sup.ipc.base,0,tc0)<calcInteresesRealesUSD(sB,sup.ipc.base,0,tc0)?sA.nombre:sB.nombre)+'</span> &nbsp;|&nbsp; '
-        +'<span style="color:var(--red)">Dep. &gt; '+be.toFixed(1)+'%/año → menor costo: '+(calcInteresesRealesUSD(sA,sup.ipc.base,0,tc0)<calcInteresesRealesUSD(sB,sup.ipc.base,0,tc0)?sB.nombre:sA.nombre)+'</span><br>'
-        +'<span style="color:var(--muted);font-size:10px">Histórico Uruguay 2015–2026: promedio ~4.3%/año · picos 15–20% en 2015, 2019, 2020. El riesgo es la volatilidad, no el promedio.</span>'
-      +'</div>'
-    : be === null && hayMixto ?
-      '<div style="background:var(--green-pale);border:1px solid var(--border2);border-radius:6px;padding:10px;margin-bottom:12px;font-size:11px;color:var(--muted)">'
-        +'ℹ El break-even no aplica en este rango: con cualquier devaluación entre 0% y 30%/año, el mismo préstamo resulta más barato. La diferencia de tasas es determinante.'
-      +'</div>'
-    : '')
-
-    // Tabla detallada de sensibilidad
+    +'</tbody></table></div>'
+    +beHtml
     +'<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Intereses reales por nivel de devaluación (IPC base '+sup.ipc.base+'%)</div>'
     +'<div style="overflow-x:auto"><table style="width:100%"><thead><tr>'
       +'<th style="text-align:left">Dep. FX anual</th>'
-      +'<th>'+sA.nombre+' (int. reales)</th><th>'+sB.nombre+' (int. reales)</th>'
+      +list.map(function(s){ return '<th>'+s.nombre+' (int. reales)</th>'; }).join('')
       +'<th style="text-align:left">Resultado</th>'
       +'<th>Diferencia</th>'
     +'</tr></thead><tbody>'+serieRows+'</tbody></table></div>'
@@ -1214,6 +1210,7 @@ function renderSensibilidad(sA, sB){
 
   document.getElementById('comp-result').innerHTML += html;
 }
+
 
 function editarSupuestosMacro(){
   var s = window._supuestos;
@@ -1241,88 +1238,115 @@ function calcularSerieUSD(s, devalAnualPct, tcInicial){
 window._devalCustom = [0, 6, 10];
 
 function cargarEscenariosParaComparar(){
-  var selA = document.getElementById('sel-esc-a');
-  var selB = document.getElementById('sel-esc-b');
-  var selB2 = document.getElementById('sel-esc-b2');
+  var ids = ['sel-esc-a','sel-esc-b','sel-esc-b2','sel-esc-c','sel-esc-c2'];
+  var els = ids.map(function(i){ return document.getElementById(i); });
   function buildOpts(placeholder){
     return '<option value="">'+placeholder+'</option>' + _escenariosCache.map(function(s){
       return '<option value="'+s.id+'">'+s.nombre+' ('+fmt(s.monto,s.moneda)+')</option>';
     }).join('');
   }
   function setOpts(){
-    selA.innerHTML  = buildOpts('— Seleccionar —');
-    selB.innerHTML  = buildOpts('— Seleccionar —');
-    selB2.innerHTML = buildOpts('— Segundo escenario a combinar —');
+    els[0].innerHTML = buildOpts('— Seleccionar —');
+    els[1].innerHTML = buildOpts('— Seleccionar —');
+    els[2].innerHTML = buildOpts('— Segundo escenario a combinar —');
+    els[3].innerHTML = buildOpts('— Ninguno (opcional) —');
+    els[4].innerHTML = buildOpts('— Segundo escenario a combinar —');
   }
   setOpts();
   if(!_escenariosCache.length) cargarHistorial().then(setOpts);
 }
 
-function toggleCombinar(on){
-  document.getElementById('sel-esc-b2').style.display = on ? '' : 'none';
+function toggleCombinar(on, cual){
+  document.getElementById(cual==='c' ? 'sel-esc-c2' : 'sel-esc-b2').style.display = on ? '' : 'none';
 }
 
-/* Combina dos escenarios en uno virtual: suma flujos mes a mes */
-function combinarEscenarios(sBase, sExtra){
-  var rBase  = calcAmortTramos(sBase.monto,  sBase.tramos);
-  var rExtra = calcAmortTramos(sExtra.monto, sExtra.tramos);
-  var maxLen = Math.max(rBase.length, rExtra.length);
+/* Partes (préstamos individuales) que componen un escenario */
+function partesDe(s){ return s._parts || [s]; }
+
+/* Combina escenarios en uno virtual: suma flujos mes a mes.
+   Si las monedas difieren (ej: préstamo en pesos + REIF en UI) los flujos se llevan a pesos con la cotización de hoy
+   para mostrarlos, pero el costo real proyectado en USD se calcula parte por parte, cada una en su moneda. */
+function combinarEscenarios(sBase, sExtra, etq){
+  var partes = partesDe(sBase).concat(partesDe(sExtra));
+  var mismaMon = partes.every(function(p){ return p.moneda === partes[0].moneda; });
+  var maxLen = 0;
+  var rowsPorParte = partes.map(function(p){
+    var r = p._rows || calcAmortTramos(p.monto, p.tramos);
+    if(r.length > maxLen) maxLen = r.length;
+    return r;
+  });
+  function f(p){ return mismaMon ? 1 : toUYU(1, p.moneda); }
   var rows = [];
   for(var i=0; i<maxLen; i++){
-    var a = rBase[i]  || {cuota:0, cap:0, int:0, saldo:0, gracia:false, bullet:false};
-    var b = rExtra[i] || {cuota:0, cap:0, int:0, saldo:0, gracia:false, bullet:false};
-    rows.push({ n:i+1, cuota:a.cuota+b.cuota, cap:a.cap+b.cap, int:a.int+b.int,
-                saldo:a.saldo+b.saldo, gracia:false, bullet:false });
+    var c=0, cap=0, it=0, sal=0;
+    partes.forEach(function(p,k){
+      var r = rowsPorParte[k][i]; if(!r) return;
+      var m = f(p);
+      c += r.cuota*m; cap += r.cap*m; it += r.int*m; sal += r.saldo*m;
+    });
+    rows.push({ n:i+1, cuota:c, cap:cap, int:it, saldo:sal, gracia:false, bullet:false });
   }
-  // Construir tramos descripción combinada
-  var tramosDesc = sBase.tramos.map(function(t,i){
-    return (i+1)+') '+t.meses+'m@'+t.tasa+'%'+(t.gracia?' [gracia]':(t.sistema==='bullet'?' [bullet]':' ['+(t.sistema==='frances'?'fr':'al')+']'));
-  }).concat(sExtra.tramos.map(function(t,i){
-    return '+'+(i+1)+') '+t.meses+'m@'+t.tasa+'%'+(t.gracia?' [gracia]':(t.sistema==='bullet'?' [bullet]':' ['+(t.sistema==='frances'?'fr':'al')+']'));
-  }));
+  function desc(s, pref){
+    return s.tramos.map(function(t,i){
+      return pref+(i+1)+') '+t.meses+'m@'+t.tasa+'%'+(t.gracia?' [gracia]':(t.sistema==='bullet'?' [bullet]':' ['+(t.sistema==='frances'?'fr':'al')+']'))+(mismaMon?'':' ('+mlbl(s.moneda)+')');
+    });
+  }
+  var monto = partes.reduce(function(a,p){ return a + p.monto*f(p); }, 0);
   return {
     id: '__combinado__',
     nombre: sBase.nombre + ' + ' + sExtra.nombre,
-    monto:  sBase.monto + (sBase.moneda===sExtra.moneda ? sExtra.monto : sExtra.monto), // aprox mismo
-    moneda: sBase.moneda,
-    tramos: sBase.tramos.concat(sExtra.tramos), // solo para referencia label
-    _rows:  rows,   // flujos ya calculados
-    _tramosDesc: tramosDesc
+    monto: monto,
+    moneda: mismaMon ? partes[0].moneda : 'UYU',
+    tramos: sBase.tramos.concat(sExtra.tramos),
+    _rows: rows,
+    _parts: partes,
+    _mixta: !mismaMon,
+    _tramosDesc: desc(sBase,'').concat(desc(sExtra,'+'))
   };
 }
 
 function toUYU(v,m){ return m==='UYU'?v: m==='USD'?v*state.cotiz.usd: v*state.cotiz.ui; }
 
-function compararEscenarios(){
-  var idA  = document.getElementById('sel-esc-a').value;
-  var idB  = document.getElementById('sel-esc-b').value;
-  var idB2 = document.getElementById('sel-esc-b2').value;
-  var combinar = document.getElementById('chk-combinar').checked;
-  if(!idA || !idB){ alert('Elegí los dos escenarios a comparar.'); return; }
-  if(combinar && !idB2){ alert('Elegí el segundo escenario a combinar con B.'); return; }
-  var sA   = _escenariosCache.find(function(x){return x.id===idA;});
-  var sB0  = _escenariosCache.find(function(x){return x.id===idB;});
-  if(!sA || !sB0) return;
-
-  var sB = sB0;
-  if(combinar){
-    var sB2 = _escenariosCache.find(function(x){return x.id===idB2;});
-    if(!sB2) return;
-    sB = combinarEscenarios(sB0, sB2);
+function _resolverEsc(selId, chkId, sel2Id, etq){
+  var id = document.getElementById(selId).value;
+  if(!id) return {vacio:true};
+  var s0 = _escenariosCache.find(function(x){return x.id===id;});
+  if(!s0) return {vacio:true};
+  if(chkId && document.getElementById(chkId).checked){
+    var id2 = document.getElementById(sel2Id).value;
+    if(!id2) return {error:'Elegí el segundo escenario a combinar con '+etq+'.'};
+    var s2 = _escenariosCache.find(function(x){return x.id===id2;});
+    if(!s2) return {vacio:true};
+    return {s: combinarEscenarios(s0, s2, etq)};
   }
+  return {s:s0};
+}
 
-  var rA = calcAmortTramos(sA.monto, sA.tramos);
-  var rB = sB._rows || calcAmortTramos(sB.monto, sB.tramos);
-  var intA = rA.reduce(function(s,r){return s+r.int;},0);
-  var intB = rB.reduce(function(s,r){return s+r.int;},0);
-  var totA = rA.reduce(function(s,r){return s+r.cuota;},0);
-  var totB = rB.reduce(function(s,r){return s+r.cuota;},0);
-  var win = toUYU(intA,sA.moneda) <= toUYU(intB,sB.moneda) ? 'A' : 'B';
-  var diff = Math.abs(toUYU(intA,sA.moneda) - toUYU(intB,sB.moneda));
+function compararEscenarios(){
+  var rA = _resolverEsc('sel-esc-a', null, null, 'A');
+  var rB = _resolverEsc('sel-esc-b', 'chk-combinar', 'sel-esc-b2', 'B');
+  var rC = _resolverEsc('sel-esc-c', 'chk-combinar-c', 'sel-esc-c2', 'C');
+  if(rB.error){ alert(rB.error); return; }
+  if(rC.error){ alert(rC.error); return; }
+  if(rA.vacio || rB.vacio){ alert('Elegí al menos los escenarios A y B a comparar (C es opcional).'); return; }
+  var list = [rA.s, rB.s]; if(rC.s) list.push(rC.s);
+  var N = list.length;
+  var sup = window._supuestos, tc0 = state.cotiz.usd || 40;
 
-  var html = '<div class="compare-grid">';
-  [['A',sA,rA,intA,totA],['B',sB,rB,intB,totB]].forEach(function(x){
-    var lbl=x[0], s=x[1], r=x[2], inte=x[3], tot=x[4], isW = win===lbl;
+  var datos = list.map(function(s){
+    var r = s._rows || calcAmortTramos(s.monto, s.tramos);
+    return { s:s, r:r,
+      inte: r.reduce(function(a,x){return a+x.int;},0),
+      tot:  r.reduce(function(a,x){return a+x.cuota;},0),
+      real: calcInteresesRealesUSD(s, sup.ipc.base, sup.deval.base, tc0) };
+  });
+  var ord = datos.map(function(d,i){return i;}).sort(function(a,b){return datos[a].real-datos[b].real;});
+  var win = ord[0];
+  function usd(v){ return 'U$S '+Math.round(v).toLocaleString('es-UY'); }
+
+  var html = '<div class="compare-grid"'+(N>2?' style="grid-template-columns:repeat('+N+',1fr)"':'')+'>';
+  datos.forEach(function(d,k){
+    var s=d.s, isW = (k===win);
     var tramosTxt = (s._tramosDesc
       ? s._tramosDesc
       : s.tramos.map(function(t,i){
@@ -1331,69 +1355,76 @@ function compararEscenarios(){
         })
     ).join(' → ');
     html += '<div class="card"'+(isW?' style="border:2px solid var(--green)"':'')+'>'
-      +'<div class="card-hdr">'+s.nombre+(isW?' <span class="winner-tag">✓ Menor costo</span>':'')+'</div>'
+      +'<div class="card-hdr">'+['A','B','C'][k]+' · '+s.nombre+(isW?' <span class="winner-tag">✓ Menor costo real</span>':'')+'</div>'
       +'<div style="font-size:11px;color:var(--muted);margin-bottom:10px">'+tramosTxt+'</div>'
       +'<div class="metrics">'
-        +'<div class="metric"><div class="metric-lbl">Total a pagar</div><div class="metric-val blue">'+fmt(tot,s.moneda)+'</div></div>'
-        +'<div class="metric"><div class="metric-lbl">Total intereses</div><div class="metric-val red">'+fmt(inte,s.moneda)+'</div></div>'
-        +'<div class="metric"><div class="metric-lbl">Plazo total</div><div class="metric-val">'+r.length+' meses</div></div>'
+        +'<div class="metric"><div class="metric-lbl">Total a pagar</div><div class="metric-val blue">'+fmt(d.tot,s.moneda)+'</div></div>'
+        +'<div class="metric"><div class="metric-lbl">Total intereses</div><div class="metric-val red">'+fmt(d.inte,s.moneda)+'</div></div>'
+        +'<div class="metric"><div class="metric-lbl">Plazo total</div><div class="metric-val">'+d.r.length+' meses</div></div>'
       +'</div>'
-      +'<div style="font-size:11px;color:var(--muted)">Intereses en $ equiv.: <strong>'+fmt(toUYU(inte,s.moneda),'UYU')+'</strong></div>'
-      +'<div style="font-size:11px;color:var(--muted)">Total a pagar en USD: <strong>U$S '+Math.round(toUYU(tot,s.moneda)/state.cotiz.usd).toLocaleString('es-UY')+'</strong> &nbsp;|&nbsp; Intereses en USD: <strong>U$S '+Math.round(toUYU(inte,s.moneda)/state.cotiz.usd).toLocaleString('es-UY')+'</strong></div>'
+      +'<div style="font-size:11px;color:var(--muted)">Intereses en $ equiv. (cotización de hoy): <strong>'+fmt(toUYU(d.inte,s.moneda),'UYU')+'</strong></div>'
+      +'<div style="font-size:11px;color:var(--muted)">Total a pagar en USD: <strong>'+usd(toUYU(d.tot,s.moneda)/state.cotiz.usd)+'</strong> &nbsp;|&nbsp; Intereses en USD: <strong>'+usd(toUYU(d.inte,s.moneda)/state.cotiz.usd)+'</strong></div>'
+      +'<div style="font-size:11px;color:var(--green-dark);margin-top:3px">Intereses <strong>reales proyectados</strong> en USD (escenario base: IPC '+sup.ipc.base+'% / Dep. '+sup.deval.base+'%): <strong>'+usd(d.real)+'</strong></div>'
       +'<button class="btn-hist-ver" style="margin-top:10px" onclick="verSimulacion(\''+s.id+'\')"><i class="ti ti-table"></i> Ver amortización completa</button>'
     +'</div>';
   });
   html += '</div>'
-    +'<div class="diff-box"><div class="card-hdr">Diferencia neta</div>'
-    +'<div class="diff-txt">El escenario <strong>'+(win==='A'?sA.nombre:sB.nombre)+'</strong> tiene un costo financiero menor por <strong>'+fmt(diff,'UYU')+'</strong> en intereses totales — equivalente a <strong>U$S '+Math.round(diff/state.cotiz.usd).toLocaleString('es-UY')+'</strong> al TC BCU ($'+state.cotiz.usd.toFixed(2)+').</div>'
-    +'<div class="diff-warn"><i class="ti ti-alert-triangle"></i> Esta comparación es ideal para ver el costo real de "cumplir el KPI" vs "no cumplirlo": el período de gracia capitaliza intereses sobre el capital antes de empezar a amortizar, así que dos tramos con la misma tasa pueden salir distinto si la gracia o el orden de los tramos cambia.</div></div>';
+    +'<div class="diff-box"><div class="card-hdr">Diferencia neta (costo real proyectado, escenario base)</div>'
+    +'<div class="diff-txt">'
+      +'<strong>'+datos[win].s.nombre+'</strong> es el de menor costo real: '+usd(datos[win].real)+' de intereses en USD.'
+      +ord.slice(1).map(function(i){ return '<br>'+datos[i].s.nombre+': '+usd(datos[i].real)+' (+'+usd(datos[i].real-datos[win].real)+')'; }).join('')
+    +'</div>'
+    +'<div class="diff-warn"><i class="ti ti-alert-triangle"></i> Este ranking convierte cada cuota a USD al tipo de cambio proyectado, por eso es comparable entre préstamos en UI, pesos o dólares. Los totales en moneda original arriba son nominales. El período de gracia capitaliza intereses antes de amortizar, así que dos tramos con la misma tasa pueden salir distinto si la gracia o el orden cambia.</div></div>';
 
   document.getElementById('comp-result').innerHTML = html;
-  renderSensibilidad(sA, sB);
-  // Agregar botón de descarga PDF al final
+  renderSensibilidad(list);
   document.getElementById('comp-result').innerHTML +=
     '<div style="text-align:right;margin-top:14px">'
     +'<button class="btn-imprimir" onclick="descargarComparativaPDF()">'
     +'<i class="ti ti-file-type-pdf"></i> Descargar comparativa PDF'
     +'</button></div>';
-  // Guardar referencia para el PDF
-  window._compPDF = {sA:sA, sB:sB};
+  window._compPDF = {list:list};
 }
+
 
 /* ══════════════════════════════════════
    PDF COMPARATIVA
 ══════════════════════════════════════ */
 function descargarComparativaPDF(){
   if(!window._compPDF) return;
-  var sA = window._compPDF.sA, sB = window._compPDF.sB;
-  var rA = sA._rows || calcAmortTramos(sA.monto, sA.tramos);
-  var rB = sB._rows || calcAmortTramos(sB.monto, sB.tramos);
-  var intA = rA.reduce(function(s,r){return s+r.int;},0);
-  var intB = rB.reduce(function(s,r){return s+r.int;},0);
-  var totA = rA.reduce(function(s,r){return s+r.cuota;},0);
-  var totB = rB.reduce(function(s,r){return s+r.cuota;},0);
-  function primeraCuota(rows){ return rows.find(function(r){return !r.gracia;})||rows[0]; }
-  var c1A=primeraCuota(rA), c1B=primeraCuota(rB);
-  var cuotaA_uyu=toUYU(c1A.cuota,sA.moneda), cuotaB_uyu=toUYU(c1B.cuota,sB.moneda);
-  var cuotaA_usd=cuotaA_uyu/state.cotiz.usd, cuotaB_usd=cuotaB_uyu/state.cotiz.usd;
-  var pctA=(c1A.cuota/sA.monto)*100, pctB=(c1B.cuota/sB.monto)*100;
-  var cuotaMaxA=Math.max.apply(null,rA.filter(function(r){return !r.gracia;}).map(function(r){return r.cuota;}));
-  var cuotaMaxB=Math.max.apply(null,rB.filter(function(r){return !r.gracia;}).map(function(r){return r.cuota;}));
-  var win=toUYU(intA,sA.moneda)<=toUYU(intB,sB.moneda)?'A':'B';
-  var winLiq=cuotaA_uyu<=cuotaB_uyu?'A':'B';
-  var diff=Math.abs(toUYU(intA,sA.moneda)-toUYU(intB,sB.moneda));
-  var diffCuota=Math.abs(cuotaA_uyu-cuotaB_uyu);
-  var now=new Date().toLocaleDateString('es-UY',{year:'numeric',month:'long',day:'numeric'});
-  var tc=state.cotiz.usd.toFixed(2);
+  var list = window._compPDF.list;
+  var N = list.length;
+  var sup = window._supuestos, tc0 = state.cotiz.usd || 40;
+  var tcTxt = state.cotiz.usd.toFixed(2);
+  var now = new Date().toLocaleDateString('es-UY',{year:'numeric',month:'long',day:'numeric'});
+  function usd(v){ return 'U$S '+Math.round(v).toLocaleString('es-UY'); }
+  function monNom(m){ return m==='UYU'?'Pesos UY':m==='USD'?'Dólares':'UI'; }
 
-  function fila(label, valA, valB, destA, destB){
-    var bgA=destA?'background:#e8f5ed':'', bgB=destB?'background:#e8f5ed':'';
-    return '<tr>'
-      +'<td style="padding:7px 10px;border-bottom:1px solid #d4e4d8;font-size:11px;color:#1a1a1a">'+label+'</td>'
-      +'<td style="padding:7px 10px;border-bottom:1px solid #d4e4d8;font-size:11px;font-family:Courier New,monospace;text-align:right;'+bgA+'">'+valA+(destA?' ✓':'')+'</td>'
-      +'<td style="padding:7px 10px;border-bottom:1px solid #d4e4d8;font-size:11px;font-family:Courier New,monospace;text-align:right;'+bgB+'">'+valB+(destB?' ✓':'')+'</td>'
+  var D = list.map(function(s){
+    var r = s._rows || calcAmortTramos(s.monto, s.tramos);
+    var pagos = r.filter(function(x){return !x.gracia;});
+    var c1 = r.find(function(x){return !x.gracia;}) || r[0];
+    return { s:s, r:r,
+      inte: r.reduce(function(a,x){return a+x.int;},0),
+      tot:  r.reduce(function(a,x){return a+x.cuota;},0),
+      c1:c1, cuotaUyu: toUYU(c1.cuota,s.moneda),
+      cuotaMax: pagos.length ? Math.max.apply(null, pagos.map(function(x){return x.cuota;})) : 0,
+      pct: (c1.cuota/s.monto)*100,
+      real: calcInteresesRealesUSD(s, sup.ipc.base, sup.deval.base, tc0) };
+  });
+  function argmin(f){ var b=0; D.forEach(function(d,i){ if(f(d) < f(D[b])) b=i; }); return b; }
+  var win    = argmin(function(d){return d.real;});
+  var winNom = argmin(function(d){return toUYU(d.inte,d.s.moneda);});
+  var winLiq = argmin(function(d){return d.cuotaUyu;});
+  var ordReal = D.map(function(d,i){return i;}).sort(function(a,b){return D[a].real-D[b].real;});
+
+  var TD = 'padding:7px 10px;border-bottom:1px solid #d4e4d8;font-size:11px;';
+  function fila(label, vals, dest){
+    return '<tr><td style="'+TD+'color:#1a1a1a">'+label+'</td>'
+      +vals.map(function(v,i){ return '<td style="'+TD+'font-family:Courier New,monospace;text-align:right;'+(dest===i?'background:#e8f5ed':'')+'">'+v+(dest===i?' ✓':'')+'</td>'; }).join('')
       +'</tr>';
   }
+  function seccion(txt){ return '<tr><td colspan="'+(N+1)+'" style="padding:5px 10px;background:#f5f7f5;font-size:10px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em">'+txt+'</td></tr>'; }
 
   function tramosTxt(s){
     if(s._tramosDesc) return s._tramosDesc.join('<br>');
@@ -1404,213 +1435,143 @@ function descargarComparativaPDF(){
     }).join('<br>');
   }
 
-  // Tabla de amortización comparativa (solo primeras 24 y últimas 6 filas para no hacer el PDF enorme)
   function tablaAmort(rows, moneda){
-    var h='<table style="width:100%;border-collapse:collapse;font-size:10px;margin-top:8px">'
-      +'<thead><tr>'
-      +'<th style="background:#e8f5ed;padding:5px 6px;text-align:center;border-bottom:1px solid #c2d9c9;color:#1e6638;width:32px">#</th>'
-      +'<th style="background:#e8f5ed;padding:5px 6px;text-align:right;border-bottom:1px solid #c2d9c9;color:#1e6638">Cuota</th>'
-      +'<th style="background:#e8f5ed;padding:5px 6px;text-align:right;border-bottom:1px solid #c2d9c9;color:#1e6638">Capital</th>'
-      +'<th style="background:#e8f5ed;padding:5px 6px;text-align:right;border-bottom:1px solid #c2d9c9;color:#1e6638">Interés</th>'
-      +'<th style="background:#e8f5ed;padding:5px 6px;text-align:right;border-bottom:1px solid #c2d9c9;color:#1e6638">Saldo</th>'
+    var th = 'background:#e8f5ed;padding:5px 6px;border-bottom:1px solid #c2d9c9;color:#1e6638;';
+    var h='<table style="width:100%;border-collapse:collapse;font-size:10px;margin-top:8px"><thead><tr>'
+      +'<th style="'+th+'text-align:center;width:32px">#</th><th style="'+th+'text-align:right">Cuota</th><th style="'+th+'text-align:right">Capital</th><th style="'+th+'text-align:right">Interés</th><th style="'+th+'text-align:right">Saldo</th>'
       +'</tr></thead><tbody>';
     var mostrar = rows.length <= 30 ? rows : rows.slice(0,24).concat([null]).concat(rows.slice(-6));
     mostrar.forEach(function(r){
       if(!r){ h+='<tr><td colspan="5" style="text-align:center;padding:4px;color:#5c6b63;font-style:italic">… filas intermedias omitidas …</td></tr>'; return; }
       var bg = r.gracia ? 'background:#fdf3e3' : (r.bullet ? 'background:#e8f0fb' : (rows.indexOf(r)%2===0?'':'background:#f9fcfa'));
-      h+='<tr style="'+bg+'">'
-        +'<td style="padding:4px 6px;text-align:center;color:#5c6b63;border-bottom:1px solid #e8f0ea">'+r.n+(r.gracia?' G':(r.bullet?' B':''))+'</td>'
-        +'<td style="padding:4px 6px;text-align:right;font-family:Courier New,monospace;border-bottom:1px solid #e8f0ea">'+(r.gracia?'capitaliza':fmt(r.cuota,moneda))+'</td>'
-        +'<td style="padding:4px 6px;text-align:right;font-family:Courier New,monospace;border-bottom:1px solid #e8f0ea">'+fmt(r.cap,moneda)+'</td>'
-        +'<td style="padding:4px 6px;text-align:right;font-family:Courier New,monospace;border-bottom:1px solid #e8f0ea">'+fmt(r.int,moneda)+'</td>'
-        +'<td style="padding:4px 6px;text-align:right;font-family:Courier New,monospace;border-bottom:1px solid #e8f0ea">'+fmt(r.saldo,moneda)+'</td>'
-        +'</tr>';
+      var td = 'padding:4px 6px;text-align:right;font-family:Courier New,monospace;border-bottom:1px solid #e8f0ea;';
+      h+='<tr style="'+bg+'"><td style="padding:4px 6px;text-align:center;color:#5c6b63;border-bottom:1px solid #e8f0ea">'+r.n+(r.gracia?' G':(r.bullet?' B':''))+'</td>'
+        +'<td style="'+td+'">'+(r.gracia?'capitaliza':fmt(r.cuota,moneda))+'</td>'
+        +'<td style="'+td+'">'+fmt(r.cap,moneda)+'</td><td style="'+td+'">'+fmt(r.int,moneda)+'</td><td style="'+td+'">'+fmt(r.saldo,moneda)+'</td></tr>';
     });
     return h+'</tbody></table>';
   }
 
-  var html = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">'
-    +'<title>Aborgama — Comparativa de préstamos</title>'
-    +'<style>'
+  // Sección macro
+  function seccionMacro(){
+    var escen = [
+      { lbl:'Optimista', ipc:sup.ipc.opt,  deval:sup.deval.opt  },
+      { lbl:'Base',      ipc:sup.ipc.base, deval:sup.deval.base },
+      { lbl:'Pesimista', ipc:sup.ipc.pes,  deval:sup.deval.pes  }
+    ];
+    var res = escen.map(function(e){ return { e:e, tots: list.map(function(s){ return calcTotalRealUSD(s,e.ipc,e.deval,tc0); }) }; });
+    function orden(t){ return t.map(function(v,i){return i;}).sort(function(a,b){return t[a]-t[b];}); }
+    var pares=[];
+    for(var i=0;i<N;i++) for(var j=i+1;j<N;j++) if(list[i].moneda!==list[j].moneda) pares.push({i:i,j:j,be:calcBreakEven(list[i],list[j],sup.ipc.base,tc0)});
+    var beUnico = (N===2 && pares.length===1) ? pares[0].be : null;
+    var TH = 'color:#fff;padding:6px 8px;font-size:10px;';
+    var C = 'padding:6px 8px;font-size:10px;border-bottom:1px solid #d4e4d8;';
+
+    var serie = [0,2,3,4,5,sup.deval.base,7,9,12,15,20].map(function(d){
+      var tots = list.map(function(s){ return calcTotalRealUSD(s,sup.ipc.base,d,tc0); });
+      var o = orden(tots), best=o[0], dif=tots[o[1]]-tots[best];
+      var esBreak = beUnico!==null && Math.abs(d-beUnico)<0.6;
+      var mal = beUnico!==null && best!==0;
+      var zona = esBreak ? '↔ EQUILIBRIO' : ((mal?'⚠ ':'✓ ')+list[best].nombre);
+      var color = esBreak ? '#b5720a' : (mal ? '#c0392b' : '#1e6638');
+      return '<tr style="'+(esBreak?'background:#fdf8ec;':'')+'"><td style="padding:5px 8px;font-size:10px;border-bottom:1px solid #e8f0ea">'+d.toFixed(1)+'%'+(esBreak?' ← break-even':'')+'</td>'
+        +tots.map(function(v){ return '<td style="padding:5px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #e8f0ea">'+usd(v)+'</td>'; }).join('')
+        +'<td style="padding:5px 8px;font-size:10px;font-weight:700;color:'+color+';border-bottom:1px solid #e8f0ea">'+zona+'</td>'
+        +'<td style="padding:5px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #e8f0ea">'+usd(dif)+'</td></tr>';
+    }).join('');
+
+    var beHtml = pares.map(function(p){
+      var A=list[p.i], B=list[p.j], tag = N>2 ? ' ('+A.nombre+' vs '+B.nombre+')' : '';
+      if(p.be!==null){
+        var aGana = calcInteresesRealesUSD(A,sup.ipc.base,0,tc0) < calcInteresesRealesUSD(B,sup.ipc.base,0,tc0);
+        return '<div style="background:#fdf8ec;border:1px solid #e8d5a0;border-radius:5px;padding:9px;margin-bottom:12px;font-size:10px;line-height:1.7">'
+          +'<strong>🎯 Break-even'+tag+':</strong> con IPC '+sup.ipc.base+'%, la devaluación anual del peso a la que ambos préstamos cuestan lo mismo es <strong>'+p.be.toFixed(1)+'%/año</strong>.<br>'
+          +'Dep. &lt; '+p.be.toFixed(1)+'%/año → menor costo: '+(aGana?A.nombre:B.nombre)+'.<br>'
+          +'Dep. &gt; '+p.be.toFixed(1)+'%/año → menor costo: '+(aGana?B.nombre:A.nombre)+'.<br>'
+          +'<em>Uruguay 2015–2026: promedio ~4.3%/año · picos 15–20% en 2015, 2019, 2020.</em></div>';
+      }
+      return '<div style="background:#f0fbf4;border:1px solid #c2d9c9;border-radius:5px;padding:9px;margin-bottom:12px;font-size:10px">ℹ Break-even'+tag+' no aplica: con cualquier devaluación entre 0–30%/año, uno de los dos sale siempre más barato (no hay cruce). La brecha de tasas es determinante.</div>';
+    }).join('');
+
+    return '<h2>Costo financiero real: ajustado por inflación y devaluación</h2>'
+      +'<div style="background:#f0fbf4;border-left:3px solid #2d8a4e;padding:7px 10px;font-size:10px;color:#3a4a3f;margin-bottom:10px;border-radius:0 4px 4px 0">Se comparan los <strong>intereses en USD al TC de cada cuota</strong>: cada pago se convierte a dólares al TC proyectado del mes en que se realiza, y se descuenta el capital. Cuotas en pesos se "abaratan" en USD si el peso se deprecia; cuotas en UI suben con el IPC pero también se convierten al TC del mes.<br>Supuestos: IPC opt/base/pes: '+sup.ipc.opt+'%/'+sup.ipc.base+'%/'+sup.ipc.pes+'% · Dep. FX opt/base/pes: '+sup.deval.opt+'%/'+sup.deval.base+'%/'+sup.deval.pes+'% · TC hoy: $'+tc0.toFixed(2)+'</div>'
+      +'<table style="width:100%;border-collapse:collapse;margin-bottom:12px"><thead><tr>'
+        +'<th style="background:#1e6638;'+TH+'text-align:left">Escenario</th><th style="background:#1e6638;'+TH+'text-align:center">IPC</th><th style="background:#1e6638;'+TH+'text-align:center">Dep. FX</th>'
+        +list.map(function(s,k){ var o=orden(res[0].tots); return '<th style="background:'+(o[0]===k?'#2d8a4e':'#1e6638')+';'+TH+'text-align:right">'+s.nombre+'</th>'; }).join('')
+        +'<th style="background:#1e6638;'+TH+'text-align:left">Menor costo</th></tr></thead><tbody>'
+      +res.map(function(r){
+        var o=orden(r.tots), best=o[0], dif=r.tots[o[1]]-r.tots[best];
+        return '<tr><td style="'+C+'font-weight:700">'+r.e.lbl+'</td><td style="'+C+'text-align:center">'+r.e.ipc+'%</td><td style="'+C+'text-align:center">'+r.e.deval+'%</td>'
+          +r.tots.map(function(v,k){ return '<td style="'+C+'font-family:Courier New,monospace;text-align:right;'+(k===best?'background:#e8f5ed':'')+'">'+usd(v)+(k===best?' ✓':'')+'</td>'; }).join('')
+          +'<td style="'+C+'font-weight:700;color:#1e6638">'+list[best].nombre+'<br><span style="font-size:9px;font-weight:400;color:#5c6b63">ahorra '+usd(dif)+(N>2?' vs. el siguiente':'')+'</span></td></tr>';
+      }).join('')
+      +'</tbody></table>'
+      +beHtml
+      +'<div style="font-size:9px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">Intereses reales por nivel de devaluación (IPC base '+sup.ipc.base+'%)</div>'
+      +'<table style="width:100%;border-collapse:collapse"><thead><tr>'
+        +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:left;border-bottom:1px solid #c2d9c9">Dep. FX anual</th>'
+        +list.map(function(s){ return '<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:right;border-bottom:1px solid #c2d9c9">'+s.nombre+' (int. reales)</th>'; }).join('')
+        +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:left;border-bottom:1px solid #c2d9c9">Resultado</th>'
+        +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:right;border-bottom:1px solid #c2d9c9">Diferencia</th></tr></thead><tbody>'+serie+'</tbody></table>';
+  }
+
+  var html = '<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Aborgama — Comparativa de préstamos</title><style>'
     +'*{box-sizing:border-box;margin:0;padding:0}'
     +'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:12px;color:#1a1a1a;background:#fff;padding:28px 36px}'
-    +'h1{font-size:18px;font-weight:800;color:#1e6638}h2{font-size:13px;font-weight:700;color:#1e6638;margin:18px 0 8px;padding-bottom:4px;border-bottom:1px solid #c2d9c9}'
+    +'h2{font-size:13px;font-weight:700;color:#1e6638;margin:18px 0 8px;padding-bottom:4px;border-bottom:1px solid #c2d9c9}'
     +'h3{font-size:11px;font-weight:700;color:#1e6638;text-transform:uppercase;letter-spacing:.05em;margin:12px 0 6px}'
-    +'.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0}'
-    +'.card{background:#f9fcfa;border:1px solid #d4e4d8;border-radius:6px;padding:12px}'
-    +'.card.winner{border:2px solid #2d8a4e;background:#f0fbf4}'
-    +'.badge{display:inline-block;background:#e8f5ed;color:#1e6638;border:1px solid #c2d9c9;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;margin-left:6px}'
-    +'.metric-row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #e8f0ea;font-size:11px}'
-    +'.metric-row:last-child{border-bottom:none}'
-    +'.metric-label{color:#5c6b63}'
-    +'.metric-val{font-weight:700;font-family:"Courier New",monospace}'
-    +'.metric-val.green{color:#1e6638}.metric-val.red{color:#c0392b}'
     +'.warn{background:#fdf8ec;border:1px solid #e8d5a0;border-radius:4px;padding:8px 10px;font-size:10px;color:#7a5c00;margin-top:10px;line-height:1.5}'
     +'.footer{border-top:2px solid #e8f5ed;padding-top:10px;margin-top:20px;display:flex;justify-content:space-between;align-items:center}'
     +'@media print{body{padding:12px 16px}.no-print{display:none}}'
     +'</style></head><body>'
-
-    // HEADER
     +'<div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:14px;border-bottom:3px solid #2d8a4e;margin-bottom:18px">'
-      +'<div style="display:flex;align-items:center;gap:12px">'
-        +'<div style="width:40px;height:40px;background:#2d8a4e;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#fff">A</div>'
-        +'<div><div style="font-size:18px;font-weight:800;color:#1e6638">ABORGAMA</div><div style="font-size:10px;color:#5c6b63">Gestión ambiental integral</div></div>'
-      +'</div>'
-      +'<div style="text-align:right;font-size:10px;color:#5c6b63;line-height:1.6">'
-        +'<div>Comparativa de préstamos</div>'
-        +'<div>'+now+'</div>'
-        +'<div>TC BCU: $'+tc+' &nbsp;|&nbsp; www.aborgama.com</div>'
-      +'</div>'
+      +'<div style="display:flex;align-items:center;gap:12px"><div style="width:40px;height:40px;background:#2d8a4e;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#fff">A</div>'
+      +'<div><div style="font-size:18px;font-weight:800;color:#1e6638">ABORGAMA</div><div style="font-size:10px;color:#5c6b63">Gestión ambiental integral</div></div></div>'
+      +'<div style="text-align:right;font-size:10px;color:#5c6b63;line-height:1.6"><div>Comparativa de préstamos</div><div>'+now+'</div><div>TC BCU: $'+tcTxt+' &nbsp;|&nbsp; www.aborgama.com</div></div>'
     +'</div>'
-
-    // CUADRO COMPARATIVO
     +'<h2>Cuadro comparativo</h2>'
-    +'<table style="width:100%;border-collapse:collapse">'
-      +'<thead><tr>'
-        +'<th style="background:#1e6638;color:#fff;padding:8px 10px;text-align:left;font-size:11px;width:38%">Indicador</th>'
-        +'<th style="background:'+(win==='A'?'#2d8a4e':'#1e6638')+';color:#fff;padding:8px 10px;text-align:right;font-size:11px">'+sA.nombre+(win==='A'?' ✓':'')+'</th>'
-        +'<th style="background:'+(win==='B'?'#2d8a4e':'#1e6638')+';color:#fff;padding:8px 10px;text-align:right;font-size:11px">'+sB.nombre+(win==='B'?' ✓':'')+'</th>'
-      +'</tr></thead><tbody>'
-      +'<tr><td colspan="3" style="padding:5px 10px;background:#f5f7f5;font-size:10px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em">COSTO FINANCIERO</td></tr>'
-      +fila('Monto', fmt(sA.monto,sA.moneda), fmt(sB.monto,sB.moneda), false, false)
-      +fila('Moneda', sA.moneda==='UYU'?'Pesos UY':sA.moneda==='USD'?'Dólares':'UI', sB.moneda==='UYU'?'Pesos UY':sB.moneda==='USD'?'Dólares':'UI', false, false)
-      +fila('Plazo total', rA.length+' meses', rB.length+' meses', false, false)
-      +fila('Total a pagar', fmt(totA,sA.moneda), fmt(totB,sB.moneda), win==='A', win==='B')
-      +fila('Total intereses', fmt(intA,sA.moneda), fmt(intB,sB.moneda), win==='A', win==='B')
-      +fila('Intereses en $ equiv.', fmt(toUYU(intA,sA.moneda),'UYU'), fmt(toUYU(intB,sB.moneda),'UYU'), win==='A', win==='B')
-      +'<tr><td colspan="3" style="padding:5px 10px;background:#f5f7f5;font-size:10px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em">LIQUIDEZ MENSUAL</td></tr>'
-      +fila('Cuota inicial (moneda original)', fmt(c1A.cuota,sA.moneda), fmt(c1B.cuota,sB.moneda), false, false)
-      +fila('Cuota inicial en pesos', fmt(cuotaA_uyu,'UYU'), fmt(cuotaB_uyu,'UYU'), winLiq==='A', winLiq==='B')
-      +fila('Cuota inicial en USD', 'U$S '+Math.round(cuotaA_usd).toLocaleString('es-UY'), 'U$S '+Math.round(cuotaB_usd).toLocaleString('es-UY'), winLiq==='A', winLiq==='B')
-      +fila('% del capital / mes', pctA.toFixed(2)+'%', pctB.toFixed(2)+'%', winLiq==='A', winLiq==='B')
-      +fila('Cuota máxima en $', fmt(toUYU(cuotaMaxA,sA.moneda),'UYU'), fmt(toUYU(cuotaMaxB,sB.moneda),'UYU'), false, false)
-      +'<tr><td colspan="3" style="padding:5px 10px;background:#f5f7f5;font-size:10px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em">RESUMEN EN USD (TC $'+tc+')</td></tr>'
-      +fila('Monto en USD', 'U$S '+Math.round(toUYU(sA.monto,sA.moneda)/state.cotiz.usd).toLocaleString('es-UY'), 'U$S '+Math.round(toUYU(sB.monto,sB.moneda)/state.cotiz.usd).toLocaleString('es-UY'), false, false)
-      +fila('Total a pagar en USD', 'U$S '+Math.round(toUYU(totA,sA.moneda)/state.cotiz.usd).toLocaleString('es-UY'), 'U$S '+Math.round(toUYU(totB,sB.moneda)/state.cotiz.usd).toLocaleString('es-UY'), win==='A', win==='B')
-      +fila('Intereses en USD', 'U$S '+Math.round(toUYU(intA,sA.moneda)/state.cotiz.usd).toLocaleString('es-UY'), 'U$S '+Math.round(toUYU(intB,sB.moneda)/state.cotiz.usd).toLocaleString('es-UY'), win==='A', win==='B')
-      +fila('Cuota inicial en USD', 'U$S '+Math.round(cuotaA_usd).toLocaleString('es-UY'), 'U$S '+Math.round(cuotaB_usd).toLocaleString('es-UY'), winLiq==='A', winLiq==='B')
-      +fila('Cuota máxima en USD', 'U$S '+Math.round(toUYU(cuotaMaxA,sA.moneda)/state.cotiz.usd).toLocaleString('es-UY'), 'U$S '+Math.round(toUYU(cuotaMaxB,sB.moneda)/state.cotiz.usd).toLocaleString('es-UY'), false, false)
+    +'<table style="width:100%;border-collapse:collapse"><thead><tr>'
+      +'<th style="background:#1e6638;color:#fff;padding:8px 10px;text-align:left;font-size:11px;width:30%">Indicador</th>'
+      +D.map(function(d,k){ return '<th style="background:'+(win===k?'#2d8a4e':'#1e6638')+';color:#fff;padding:8px 10px;text-align:right;font-size:11px">'+d.s.nombre+(win===k?' ✓':'')+'</th>'; }).join('')
+    +'</tr></thead><tbody>'
+    +seccion('COSTO FINANCIERO')
+    +fila('Monto', D.map(function(d){return fmt(d.s.monto,d.s.moneda);}), -1)
+    +fila('Moneda', D.map(function(d){return d.s._mixta ? 'Mixta (pesos)' : monNom(d.s.moneda);}), -1)
+    +fila('Plazo total', D.map(function(d){return d.r.length+' meses';}), -1)
+    +fila('Total a pagar', D.map(function(d){return fmt(d.tot,d.s.moneda);}), winNom)
+    +fila('Total intereses', D.map(function(d){return fmt(d.inte,d.s.moneda);}), winNom)
+    +fila('Intereses en $ equiv. (cotización de hoy)', D.map(function(d){return fmt(toUYU(d.inte,d.s.moneda),'UYU');}), winNom)
+    +fila('Intereses reales en USD (escenario base)', D.map(function(d){return usd(d.real);}), win)
+    +seccion('LIQUIDEZ MENSUAL')
+    +fila('Cuota inicial (moneda original)', D.map(function(d){return fmt(d.c1.cuota,d.s.moneda);}), -1)
+    +fila('Cuota inicial en pesos', D.map(function(d){return fmt(d.cuotaUyu,'UYU');}), winLiq)
+    +fila('Cuota inicial en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
+    +fila('% del capital / mes', D.map(function(d){return d.pct.toFixed(2)+'%';}), winLiq)
+    +fila('Cuota máxima en $', D.map(function(d){return fmt(toUYU(d.cuotaMax,d.s.moneda),'UYU');}), -1)
+    +seccion('RESUMEN EN USD (TC $'+tcTxt+')')
+    +fila('Monto en USD', D.map(function(d){return usd(toUYU(d.s.monto,d.s.moneda)/state.cotiz.usd);}), -1)
+    +fila('Total a pagar en USD', D.map(function(d){return usd(toUYU(d.tot,d.s.moneda)/state.cotiz.usd);}), winNom)
+    +fila('Intereses en USD', D.map(function(d){return usd(toUYU(d.inte,d.s.moneda)/state.cotiz.usd);}), winNom)
+    +fila('Cuota inicial en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
+    +fila('Cuota máxima en USD', D.map(function(d){return usd(toUYU(d.cuotaMax,d.s.moneda)/state.cotiz.usd);}), -1)
     +'</tbody></table>'
-
-    // DIFERENCIA NETA
     +'<h2>Diferencia neta</h2>'
     +'<div style="background:#f0fbf4;border:1px solid #c2d9c9;border-radius:6px;padding:12px;font-size:12px;line-height:1.7">'
-      +'<div>📊 <strong>Costo:</strong> '+(win==='A'?sA.nombre:sB.nombre)+' tiene '+fmt(diff,'UYU')+' menos en intereses totales (U$S '+Math.round(diff/state.cotiz.usd).toLocaleString('es-UY')+').</div>'
-      +'<div>💰 <strong>Liquidez:</strong> '+(winLiq==='A'?sA.nombre:sB.nombre)+' tiene una cuota mensual menor por '+fmt(diffCuota,'UYU')+' (U$S '+Math.round(diffCuota/state.cotiz.usd).toLocaleString('es-UY')+').</div>'
-      +'<div>💵 <strong>En USD:</strong> '+(win==='A'?sA.nombre:sB.nombre)+' tiene U$S '+Math.round(Math.abs(toUYU(totA,sA.moneda)-toUYU(totB,sB.moneda))/state.cotiz.usd).toLocaleString('es-UY')+' menos en total a pagar.</div>'
+      +'<div>📊 <strong>Costo real (escenario base, IPC '+sup.ipc.base+'% / Dep. '+sup.deval.base+'%):</strong> '+D[win].s.nombre+' tiene el menor costo ('+usd(D[win].real)+' de intereses en USD).'
+      +ordReal.slice(1).map(function(i){ return '<br>&nbsp;&nbsp;· '+D[i].s.nombre+': '+usd(D[i].real)+' ('+usd(D[i].real-D[win].real)+' más)'; }).join('')+'</div>'
+      +'<div>💰 <strong>Liquidez:</strong> '+D[winLiq].s.nombre+' tiene la menor cuota inicial ('+fmt(D[winLiq].cuotaUyu,'UYU')+', '+usd(D[winLiq].cuotaUyu/state.cotiz.usd)+').</div>'
       +(win!==winLiq?'<div style="color:#b5720a;margin-top:4px">⚠ <strong>Trade-off:</strong> el escenario de menor costo total NO es el de menor cuota mensual.</div>':'')
     +'</div>'
-    +'<div class="warn">⚠ Cuota en USD calculada al TC BCU del '+now+' ($'+tc+'). Esta comparativa es una simulación financiera y no constituye oferta de crédito.</div>'
-
-    // ESTRUCTURA DE TRAMOS
+    +'<div class="warn">⚠ Cuota en USD calculada al TC BCU del '+now+' ($'+tcTxt+'). Esta comparativa es una simulación financiera y no constituye oferta de crédito.</div>'
     +'<h2>Estructura de tramos</h2>'
-    +'<div class="grid2">'
-      +'<div><h3>'+sA.nombre+'</h3><div style="font-size:11px;line-height:1.8;color:#1a1a1a">'+tramosTxt(sA)+'</div></div>'
-      +'<div><h3>'+sB.nombre+'</h3><div style="font-size:11px;line-height:1.8;color:#1a1a1a">'+tramosTxt(sB)+'</div></div>'
+    +'<div style="display:grid;grid-template-columns:repeat('+N+',1fr);gap:16px;margin:12px 0">'
+      +D.map(function(d){ return '<div><h3>'+d.s.nombre+'</h3><div style="font-size:11px;line-height:1.8;color:#1a1a1a">'+tramosTxt(d.s)+'</div></div>'; }).join('')
     +'</div>'
-
-    // ANÁLISIS MACROECONÓMICO
-    +(function(){
-      var sup = window._supuestos;
-      var tc0 = state.cotiz.usd || 40;
-      var escenarios = [
-        { lbl: 'Optimista', ipc: sup.ipc.opt,  deval: sup.deval.opt  },
-        { lbl: 'Base',      ipc: sup.ipc.base, deval: sup.deval.base },
-        { lbl: 'Pesimista', ipc: sup.ipc.pes,  deval: sup.deval.pes  }
-      ];
-      var resultados = escenarios.map(function(e){
-        return { lbl:e.lbl, ipc:e.ipc, deval:e.deval,
-          totA: calcTotalRealUSD(sA, e.ipc, e.deval, tc0),
-          totB: calcTotalRealUSD(sB, e.ipc, e.deval, tc0) };
-      });
-      var be = calcBreakEven(sA, sB, sup.ipc.base, tc0);
-      var hayMixto = sA.moneda !== sB.moneda;
-
-      var devalSerie = [0, 2, 3, 4, 5, sup.deval.base, 7, 9, 12, 15, 20];
-      var serieRows = devalSerie.map(function(d){
-        var tA = calcTotalRealUSD(sA, sup.ipc.base, d, tc0);
-        var tB = calcTotalRealUSD(sB, sup.ipc.base, d, tc0);
-        var winA = tA <= tB;
-        var esBreak = be !== null && Math.abs(d-be) < 0.6;
-        var zona = esBreak ? '↔ EQUILIBRIO' : (winA ? '✓ '+sA.nombre : '⚠ '+sB.nombre);
-        var color = esBreak ? '#b5720a' : (winA ? '#1e6638' : '#c0392b');
-        return '<tr style="'+(esBreak?'background:#fdf8ec;':'')+'">'
-          +'<td style="padding:5px 8px;font-size:10px;border-bottom:1px solid #e8f0ea">'+d.toFixed(1)+'%'+(esBreak?' ← break-even':'')+'</td>'
-          +'<td style="padding:5px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #e8f0ea">U$S '+Math.round(tA).toLocaleString('es-UY')+'</td>'
-          +'<td style="padding:5px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #e8f0ea">U$S '+Math.round(tB).toLocaleString('es-UY')+'</td>'
-          +'<td style="padding:5px 8px;font-size:10px;font-weight:700;color:'+color+';border-bottom:1px solid #e8f0ea">'+zona+'</td>'
-          +'<td style="padding:5px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #e8f0ea">U$S '+Math.round(Math.abs(tA-tB)).toLocaleString('es-UY')+'</td>'
-          +'</tr>';
-      }).join('');
-
-      return '<h2>Costo financiero real: ajustado por inflación y devaluación</h2>'
-        +'<div style="background:#f0fbf4;border-left:3px solid #2d8a4e;padding:7px 10px;font-size:10px;color:#3a4a3f;margin-bottom:10px;border-radius:0 4px 4px 0">Se comparan los <strong>intereses en USD al TC de cada cuota</strong>: cada pago se convierte a dólares al TC proyectado del mes en que se realiza, y se descuenta el capital. Cuotas en pesos se "abaratan" en USD si el peso se deprecia; cuotas en UI suben con el IPC pero también se convierten al TC del mes.<br>Supuestos: IPC opt/base/pes: '+sup.ipc.opt+'%/'+sup.ipc.base+'%/'+sup.ipc.pes+'% · Dep. FX opt/base/pes: '+sup.deval.opt+'%/'+sup.deval.base+'%/'+sup.deval.pes+'% · TC hoy: $'+tc0.toFixed(2)+'</div>'
-        // Tabla de 3 escenarios
-        +'<table style="width:100%;border-collapse:collapse;margin-bottom:12px">'
-          +'<thead><tr>'
-            +'<th style="background:#1e6638;color:#fff;padding:6px 8px;font-size:10px;text-align:left;width:18%">Escenario</th>'
-            +'<th style="background:#1e6638;color:#fff;padding:6px 8px;font-size:10px;text-align:center">IPC</th>'
-            +'<th style="background:#1e6638;color:#fff;padding:6px 8px;font-size:10px;text-align:center">Dep. FX</th>'
-            +'<th style="background:'+(function(){var x=resultados[0];return x.totA<=x.totB?'#2d8a4e':'#1e6638'})()+';color:#fff;padding:6px 8px;font-size:10px;text-align:right">'+sA.nombre+'</th>'
-            +'<th style="background:'+(function(){var x=resultados[0];return x.totB<x.totA?'#2d8a4e':'#1e6638'})()+';color:#fff;padding:6px 8px;font-size:10px;text-align:right">'+sB.nombre+'</th>'
-            +'<th style="background:#1e6638;color:#fff;padding:6px 8px;font-size:10px;text-align:left">Menor costo</th>'
-          +'</tr></thead><tbody>'
-          +resultados.map(function(r){
-            var winA = r.totA <= r.totB;
-            var diff = Math.abs(r.totA - r.totB);
-            var bgA = winA ? 'background:#e8f5ed' : '';
-            var bgB = !winA ? 'background:#e8f5ed' : '';
-            return '<tr>'
-              +'<td style="padding:6px 8px;font-size:10px;font-weight:700;border-bottom:1px solid #d4e4d8">'+r.lbl+'</td>'
-              +'<td style="padding:6px 8px;font-size:10px;text-align:center;border-bottom:1px solid #d4e4d8">'+r.ipc+'%</td>'
-              +'<td style="padding:6px 8px;font-size:10px;text-align:center;border-bottom:1px solid #d4e4d8">'+r.deval+'%</td>'
-              +'<td style="padding:6px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #d4e4d8;'+bgA+'">U$S '+Math.round(r.totA).toLocaleString('es-UY')+(winA?' ✓':'')+'</td>'
-              +'<td style="padding:6px 8px;font-size:10px;font-family:Courier New,monospace;text-align:right;border-bottom:1px solid #d4e4d8;'+bgB+'">U$S '+Math.round(r.totB).toLocaleString('es-UY')+(!winA?' ✓':'')+'</td>'
-              +'<td style="padding:6px 8px;font-size:10px;font-weight:700;color:#1e6638;border-bottom:1px solid #d4e4d8">'+(winA?sA.nombre:sB.nombre)+'<br><span style="font-size:9px;font-weight:400;color:#5c6b63">ahorra U$S '+Math.round(diff).toLocaleString('es-UY')+'</span></td>'
-            +'</tr>';
-          }).join('')
-          +'</tbody></table>'
-
-        // Break-even
-        +(hayMixto && be !== null ?
-          '<div style="background:#fdf8ec;border:1px solid #e8d5a0;border-radius:5px;padding:9px;margin-bottom:12px;font-size:10px;line-height:1.7">'
-            +'<strong>🎯 Break-even:</strong> con IPC '+sup.ipc.base+'%, la devaluación anual del peso a la que ambos préstamos cuestan lo mismo es <strong>'+be.toFixed(1)+'%/año</strong>.<br>'
-            +'Dep. &lt; '+be.toFixed(1)+'%/año → menor costo: '+(calcInteresesRealesUSD(sA,sup.ipc.base,0,tc0)<calcInteresesRealesUSD(sB,sup.ipc.base,0,tc0)?sA.nombre:sB.nombre)+'.<br>'
-            +'Dep. &gt; '+be.toFixed(1)+'%/año → menor costo: '+(calcInteresesRealesUSD(sA,sup.ipc.base,0,tc0)<calcInteresesRealesUSD(sB,sup.ipc.base,0,tc0)?sB.nombre:sA.nombre)+'.<br>'
-            +'<em>Uruguay 2015–2026: promedio ~4.3%/año · picos 15–20% en 2015, 2019, 2020.</em>'
-          +'</div>'
-        : be === null && hayMixto ?
-          '<div style="background:#f0fbf4;border:1px solid #c2d9c9;border-radius:5px;padding:9px;margin-bottom:12px;font-size:10px">'
-            +'ℹ Break-even no aplica: con cualquier devaluación entre 0–30%/año, el mismo préstamo resulta más barato. La brecha de tasas es determinante.'
-          +'</div>'
-        : '')
-
-        // Tabla detallada
-        +'<div style="font-size:9px;font-weight:700;color:#5c6b63;text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px">Intereses reales por nivel de devaluación (IPC base '+sup.ipc.base+'%)</div>'
-        +'<table style="width:100%;border-collapse:collapse">'
-          +'<thead><tr>'
-            +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:left;border-bottom:1px solid #c2d9c9">Dep. FX anual</th>'
-            +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:right;border-bottom:1px solid #c2d9c9">'+sA.nombre+' (int. reales)</th>'
-            +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:right;border-bottom:1px solid #c2d9c9">'+sB.nombre+' (int. reales)</th>'
-            +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:left;border-bottom:1px solid #c2d9c9">Resultado</th>'
-            +'<th style="background:#e8f5ed;padding:5px 8px;font-size:9px;color:#1e6638;text-align:right;border-bottom:1px solid #c2d9c9">Diferencia</th>'
-          +'</tr></thead><tbody>'+serieRows+'</tbody></table>';
-    })()
-
-    // TABLAS DE AMORTIZACIÓN
-    +'<h2 style="margin-top:20px">'+sA.nombre+' — Cuadro de amortización</h2>'
-    +tablaAmort(rA, sA.moneda)
-    +'<h2 style="margin-top:20px">'+sB.nombre+' — Cuadro de amortización</h2>'
-    +tablaAmort(rB, sB.moneda)
-
-    // FOOTER
-    +'<div class="footer">'
-      +'<div style="display:flex;align-items:center;gap:8px">'
-        +'<div style="width:22px;height:22px;background:#2d8a4e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;color:#fff">A</div>'
-        +'<div style="font-size:10px;color:#5c6b63"><strong style="color:#1e6638">ABORGAMA</strong> · Gestión ambiental integral<br>© '+new Date().getFullYear()+' Aborgama · www.aborgama.com</div>'
-      +'</div>'
-      +'<div style="font-size:10px;color:#5c6b63;text-align:right">Simulación financiera · No constituye oferta de crédito<br>Generado: '+now+'</div>'
-    +'</div>'
+    +seccionMacro()
+    +D.map(function(d){ return '<h2 style="margin-top:20px">'+d.s.nombre+' — Cuadro de amortización</h2>'+tablaAmort(d.r, d.s.moneda); }).join('')
+    +'<div class="footer"><div style="display:flex;align-items:center;gap:8px"><div style="width:22px;height:22px;background:#2d8a4e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;color:#fff">A</div>'
+      +'<div style="font-size:10px;color:#5c6b63"><strong style="color:#1e6638">ABORGAMA</strong> · Gestión ambiental integral<br>© '+new Date().getFullYear()+' Aborgama · www.aborgama.com</div></div>'
+      +'<div style="font-size:10px;color:#5c6b63;text-align:right">Simulación financiera · No constituye oferta de crédito<br>Generado: '+now+'</div></div>'
     +'</body></html>';
 
   var v = window.open('','_blank','width=1000,height=750');
@@ -1619,6 +1580,7 @@ function descargarComparativaPDF(){
   v.focus();
   setTimeout(function(){ v.print(); }, 700);
 }
+
 
 /* ══════════════════════════════════════
    IMPORTAR EXCEL BCU

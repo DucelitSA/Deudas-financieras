@@ -1403,15 +1403,22 @@ function descargarComparativaPDF(){
   var D = list.map(function(s){
     var r = s._rows || calcAmortTramos(s.monto, s.tramos);
     var pagos = r.filter(function(x){return !x.gracia;});
-    var c1 = r.find(function(x){return !x.gracia;}) || r[0];
-    return { s:s, r:r,
+    var iAm = r.findIndex(function(x){return x.cap>0.5 && !x.gracia;}); if(iAm<0) iAm=0;
+    return { s:s, r:r, iAm:iAm,
       inte: r.reduce(function(a,x){return a+x.int;},0),
       tot:  r.reduce(function(a,x){return a+x.cuota;},0),
-      c1:c1, cuotaUyu: toUYU(c1.cuota,s.moneda),
+      c1:null, cuotaUyu:0,
       cuotaMax: pagos.length ? Math.max.apply(null, pagos.map(function(x){return x.cuota;})) : 0,
-      pct: (c1.cuota/s.monto)*100,
+      pct:0,
       real: calcInteresesRealesUSD(s, sup.ipc.base, sup.deval.base, tc0) };
   });
+  var mCom = Math.max.apply(null, D.map(function(d){return d.iAm;}));
+  D.forEach(function(d){
+    d.c1 = d.r[Math.min(mCom, d.r.length-1)];
+    d.cuotaUyu = toUYU(d.c1.cuota,d.s.moneda);
+    d.pct = (d.c1.cuota/d.s.monto)*100;
+  });
+  var mesCom = mCom+1;
   function argmin(f){ var b=0; D.forEach(function(d,i){ if(f(d) < f(D[b])) b=i; }); return b; }
   var win    = argmin(function(d){return d.real;});
   var winNom = argmin(function(d){return toUYU(d.inte,d.s.moneda);});
@@ -1543,23 +1550,23 @@ function descargarComparativaPDF(){
     +fila('Intereses en $ equiv. (cotización de hoy)', D.map(function(d){return fmt(toUYU(d.inte,d.s.moneda),'UYU');}), winNom)
     +fila('Intereses reales en USD (escenario base)', D.map(function(d){return usd(d.real);}), win)
     +seccion('LIQUIDEZ MENSUAL')
-    +fila('Cuota inicial (moneda original)', D.map(function(d){return fmt(d.c1.cuota,d.s.moneda);}), -1)
-    +fila('Cuota inicial en pesos', D.map(function(d){return fmt(d.cuotaUyu,'UYU');}), winLiq)
-    +fila('Cuota inicial en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
+    +fila('Cuota mes '+mesCom+' (moneda original)', D.map(function(d){return fmt(d.c1.cuota,d.s.moneda);}), -1)
+    +fila('Cuota mes '+mesCom+' en pesos', D.map(function(d){return fmt(d.cuotaUyu,'UYU');}), winLiq)
+    +fila('Cuota mes '+mesCom+' en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
     +fila('% del capital / mes', D.map(function(d){return d.pct.toFixed(2)+'%';}), winLiq)
     +fila('Cuota máxima en $', D.map(function(d){return fmt(toUYU(d.cuotaMax,d.s.moneda),'UYU');}), -1)
     +seccion('RESUMEN EN USD (TC $'+tcTxt+')')
     +fila('Monto en USD', D.map(function(d){return usd(toUYU(d.s.monto,d.s.moneda)/state.cotiz.usd);}), -1)
     +fila('Total a pagar en USD', D.map(function(d){return usd(toUYU(d.tot,d.s.moneda)/state.cotiz.usd);}), winNom)
     +fila('Intereses en USD', D.map(function(d){return usd(toUYU(d.inte,d.s.moneda)/state.cotiz.usd);}), winNom)
-    +fila('Cuota inicial en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
+    +fila('Cuota mes '+mesCom+' en USD', D.map(function(d){return usd(d.cuotaUyu/state.cotiz.usd);}), winLiq)
     +fila('Cuota máxima en USD', D.map(function(d){return usd(toUYU(d.cuotaMax,d.s.moneda)/state.cotiz.usd);}), -1)
     +'</tbody></table>'
     +'<h2>Diferencia neta</h2>'
     +'<div style="background:#f0fbf4;border:1px solid #c2d9c9;border-radius:6px;padding:12px;font-size:12px;line-height:1.7">'
       +'<div>📊 <strong>Costo real (escenario base, IPC '+sup.ipc.base+'% / Dep. '+sup.deval.base+'%):</strong> '+D[win].s.nombre+' tiene el menor costo ('+usd(D[win].real)+' de intereses en USD).'
       +ordReal.slice(1).map(function(i){ return '<br>&nbsp;&nbsp;· '+D[i].s.nombre+': '+usd(D[i].real)+' ('+usd(D[i].real-D[win].real)+' más)'; }).join('')+'</div>'
-      +'<div>💰 <strong>Liquidez:</strong> '+D[winLiq].s.nombre+' tiene la menor cuota inicial ('+fmt(D[winLiq].cuotaUyu,'UYU')+', '+usd(D[winLiq].cuotaUyu/state.cotiz.usd)+').</div>'
+      +'<div>💰 <strong>Liquidez:</strong> '+D[winLiq].s.nombre+' tiene la menor cuota en el mes ' + mesCom + ' ('+fmt(D[winLiq].cuotaUyu,'UYU')+', '+usd(D[winLiq].cuotaUyu/state.cotiz.usd)+').</div>'
       +(win!==winLiq?'<div style="color:#b5720a;margin-top:4px">⚠ <strong>Trade-off:</strong> el escenario de menor costo total NO es el de menor cuota mensual.</div>':'')
     +'</div>'
     +'<div class="warn">⚠ Cuota en USD calculada al TC BCU del '+now+' ($'+tcTxt+'). Esta comparativa es una simulación financiera y no constituye oferta de crédito.</div>'
